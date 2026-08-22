@@ -100,6 +100,13 @@ body {
     padding-bottom: 5px;
 }
 
+/* Planet labels */
+.planet-label {
+    font-size: 12px;
+    font-weight: bold;
+    text-shadow: 0 0 6px #000, 0 0 12px #000;
+}
+
 /* Responsive adjustments */
 @media (max-width: 600px) {
     #info-panel {
