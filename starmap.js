@@ -1,7 +1,7 @@
 /**
  * Interactive 3D Starmap
  * Renders the night sky as seen from a specific location on Earth
- * User can look around by dragging (like sitting inside a celestial sphere)
+ * Uses the Yale Bright Star Catalog with 9096 real stars
  */
 
 class Starmap {
@@ -25,12 +25,22 @@ class Starmap {
         this.touchStartPosition = { x: 0, y: 0 };
         
         this.init();
-        this.createStars();
-        this.createLabels();
         this.setupControls();
         this.detectLocation();
-        this.animate();
         this.updateTimeDisplay();
+        
+        // Wait for star catalog to load
+        if (catalogLoaded) {
+            this.createStars();
+            this.createLabels();
+            this.animate();
+        } else {
+            window.addEventListener('starCatalogLoaded', () => {
+                this.createStars();
+                this.createLabels();
+                this.animate();
+            });
+        }
         
         // Update time every second
         setInterval(() => this.updateTimeDisplay(), 1000);
@@ -39,11 +49,11 @@ class Starmap {
     init() {
         // Scene setup
         this.scene = new THREE.Scene();
-        this.scene.background = new THREE.Color(0x000011);
+        this.scene.background = new THREE.Color(0x000008);
         
         // Camera (inside the celestial sphere looking out)
         this.camera = new THREE.PerspectiveCamera(
-            60, // Field of view
+            60,
             window.innerWidth / window.innerHeight,
             0.1,
             1000
@@ -61,7 +71,7 @@ class Starmap {
         
         // Raycaster for star hover detection
         this.raycaster = new THREE.Raycaster();
-        this.raycaster.params.Points.threshold = 0.5;
+        this.raycaster.params.Points.threshold = 0.8;
         this.mouse = new THREE.Vector2();
     }
     
@@ -72,13 +82,16 @@ class Starmap {
         const positions = [];
         const colors = [];
         const sizes = [];
-        this.starData = []; // Store star info for hover
+        this.starData = [];
         
         STAR_CATALOG.forEach((star, index) => {
             const pos = raDecToCartesian(star.ra, star.dec, sphereRadius);
             positions.push(pos.x, pos.y, pos.z);
             
-            const color = getStarColor(star.mag);
+            // Use color temperature if available, otherwise estimate from magnitude
+            const color = star.tempK ? 
+                getStarColorFromTemp(star.tempK) : 
+                getStarColorFromTemp(5800 + (2 - star.mag) * 500);
             colors.push(color.r, color.g, color.b);
             
             sizes.push(getStarSize(star.mag));
@@ -90,24 +103,12 @@ class Starmap {
             });
         });
         
-        // Add random background stars for atmosphere
-        for (let i = 0; i < 2000; i++) {
-            const ra = Math.random() * 24;
-            const dec = (Math.random() - 0.5) * 180;
-            const pos = raDecToCartesian(ra, dec, sphereRadius);
-            positions.push(pos.x, pos.y, pos.z);
-            
-            // Dim white-blue color
-            colors.push(0.7 + Math.random() * 0.2, 0.7 + Math.random() * 0.2, 0.8 + Math.random() * 0.2);
-            sizes.push(0.5 + Math.random() * 1);
-        }
-        
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
         geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
         geometry.setAttribute('size', new THREE.Float32BufferAttribute(sizes, 1));
         
-        // Custom shader material for variable-size stars
+        // Custom shader material for variable-size stars with glow
         const material = new THREE.ShaderMaterial({
             uniforms: {
                 pixelRatio: { value: window.devicePixelRatio }
@@ -148,22 +149,42 @@ class Starmap {
         this.stars = new THREE.Points(geometry, material);
         this.scene.add(this.stars);
         
-        // Add subtle horizon gradient
+        // Add horizon reference
         this.addHorizon(sphereRadius);
+        
+        // Apply location-based rotation
+        this.rotateStarsForLocation();
+        
+        console.log(`Rendered ${STAR_CATALOG.length} stars`);
     }
     
     addHorizon(radius) {
-        // Create a gradient disc at the horizon
-        const geometry = new THREE.RingGeometry(radius * 0.95, radius * 1.05, 64);
+        // Create a subtle horizon plane
+        const geometry = new THREE.RingGeometry(radius * 0.98, radius * 1.02, 128);
         const material = new THREE.MeshBasicMaterial({
             color: 0x1a1a2e,
             side: THREE.DoubleSide,
             transparent: true,
-            opacity: 0.5
+            opacity: 0.3
         });
         const horizon = new THREE.Mesh(geometry, material);
         horizon.rotation.x = Math.PI / 2;
         this.scene.add(horizon);
+        
+        // Add cardinal direction markers
+        this.addCardinalMarkers(radius);
+    }
+    
+    addCardinalMarkers(radius) {
+        const directions = [
+            { label: 'N', angle: 0 },
+            { label: 'E', angle: 90 },
+            { label: 'S', angle: 180 },
+            { label: 'W', angle: 270 }
+        ];
+        
+        // We'll add these as CSS labels that update with the view
+        this.cardinalLabels = directions;
     }
     
     createLabels() {
@@ -173,7 +194,7 @@ class Starmap {
         document.body.appendChild(this.labelContainer);
         
         this.starData.forEach(star => {
-            if (LABELED_STARS.includes(star.name)) {
+            if (star.name && LABELED_STARS.includes(star.name)) {
                 const label = document.createElement('div');
                 label.className = 'star-label';
                 label.textContent = star.name;
@@ -182,14 +203,21 @@ class Starmap {
                 this.labels.push({ element: label, star });
             }
         });
+        
+        console.log(`Created ${this.labels.length} star labels`);
     }
     
     updateLabels() {
+        if (!this.labels) return;
+        
         const width = window.innerWidth;
         const height = window.innerHeight;
         
         this.labels.forEach(({ element, star }) => {
             const pos = new THREE.Vector3(star.position.x, star.position.y, star.position.z);
+            
+            // Apply the same rotation as the star sphere
+            pos.applyMatrix4(this.stars.matrixWorld);
             pos.project(this.camera);
             
             // Check if star is in front of camera
@@ -203,7 +231,7 @@ class Starmap {
             const x = (pos.x * 0.5 + 0.5) * width;
             const y = (-pos.y * 0.5 + 0.5) * height;
             
-            // Check if on screen
+            // Check if on screen with margin
             if (x < -50 || x > width + 50 || y < -50 || y > height + 50) {
                 element.style.display = 'none';
                 return;
@@ -227,9 +255,12 @@ class Starmap {
         canvas.addEventListener('dblclick', () => this.resetView());
         
         // Touch controls
-        canvas.addEventListener('touchstart', (e) => this.onTouchStart(e));
-        canvas.addEventListener('touchmove', (e) => this.onTouchMove(e));
+        canvas.addEventListener('touchstart', (e) => this.onTouchStart(e), { passive: false });
+        canvas.addEventListener('touchmove', (e) => this.onTouchMove(e), { passive: false });
         canvas.addEventListener('touchend', () => this.onTouchEnd());
+        
+        // Set initial cursor
+        canvas.style.cursor = 'grab';
     }
     
     onMouseDown(event) {
@@ -325,6 +356,8 @@ class Starmap {
     }
     
     checkStarHover(event) {
+        if (!this.stars) return;
+        
         this.mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
         this.mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
         
@@ -343,12 +376,25 @@ class Starmap {
     }
     
     showTooltip(star, x, y) {
+        // Build star designation
+        let designation = '';
+        if (star.bayer && star.constellation) {
+            designation = `${star.bayer} ${star.constellation}`;
+        } else if (star.flamsteed && star.constellation) {
+            designation = `${star.flamsteed} ${star.constellation}`;
+        } else if (star.constellation) {
+            designation = star.constellation;
+        }
+        
+        const nameDisplay = star.name ? `<div class="star-name">${star.name}</div>` : '';
+        
         this.tooltip.innerHTML = `
-            <div class="star-name">${star.name}</div>
+            ${nameDisplay}
             <div class="star-info">
-                ${star.constellation}<br>
+                ${designation ? designation + '<br>' : ''}
                 Magnitude: ${star.mag.toFixed(2)}<br>
-                RA: ${star.ra.toFixed(2)}h, Dec: ${star.dec.toFixed(1)}°
+                RA: ${star.ra.toFixed(3)}h, Dec: ${star.dec.toFixed(2)}°
+                ${star.tempK ? '<br>Color temp: ' + star.tempK + 'K' : ''}
             </div>
         `;
         this.tooltip.style.left = (x + 15) + 'px';
@@ -379,7 +425,7 @@ class Starmap {
                     this.latitude = position.coords.latitude;
                     this.longitude = position.coords.longitude;
                     this.updateLocationDisplay();
-                    this.rotateStarsForLocation();
+                    if (this.stars) this.rotateStarsForLocation();
                 },
                 (error) => {
                     console.log('GPS not available, using IP geolocation...');
@@ -392,7 +438,6 @@ class Starmap {
     }
     
     detectLocationByIP() {
-        // Use a free IP geolocation API
         fetch('https://ipapi.co/json/')
             .then(response => response.json())
             .then(data => {
@@ -400,12 +445,11 @@ class Starmap {
                 this.longitude = data.longitude || 11.0;
                 this.city = data.city;
                 this.updateLocationDisplay();
-                this.rotateStarsForLocation();
+                if (this.stars) this.rotateStarsForLocation();
             })
             .catch(() => {
-                // Default location if everything fails
                 this.updateLocationDisplay();
-                this.rotateStarsForLocation();
+                if (this.stars) this.rotateStarsForLocation();
             });
     }
     
@@ -420,25 +464,25 @@ class Starmap {
     }
     
     rotateStarsForLocation() {
+        if (!this.stars) return;
+        
         // Calculate Local Sidereal Time
         const lst = this.calculateLST();
         
-        // Rotate the star sphere based on location and time
-        // This makes stars appear in their correct positions for the observer
-        
-        // Rotate for latitude (tilt the celestial pole)
-        const latRad = (this.latitude / 180) * Math.PI;
-        
-        // Rotate for sidereal time
+        // Rotate for sidereal time (around Y axis)
         const lstRad = (lst / 24) * 2 * Math.PI;
         
-        // Apply rotations to star sphere
-        this.stars.rotation.x = (90 - this.latitude) * Math.PI / 180;
+        // Rotate for latitude - tilt the celestial sphere
+        // At equator (lat=0), celestial equator is overhead
+        // At poles (lat=90), celestial pole is overhead
+        const latRad = (this.latitude / 180) * Math.PI;
+        
+        // Apply rotations
+        this.stars.rotation.x = (Math.PI / 2) - latRad;
         this.stars.rotation.y = -lstRad;
     }
     
     calculateLST() {
-        // Calculate Local Sidereal Time
         const now = this.observationTime;
         
         // Julian Date calculation
@@ -455,13 +499,13 @@ class Starmap {
         }
         jd += hour / 24 - 0.5;
         
-        // Calculate Greenwich Mean Sidereal Time
+        // Greenwich Mean Sidereal Time
         const T = (jd - 2451545.0) / 36525.0;
         let gmst = 280.46061837 + 360.98564736629 * (jd - 2451545.0) + 
                    0.000387933 * T * T - T * T * T / 38710000;
         gmst = ((gmst % 360) + 360) % 360;
         
-        // Convert to hours and add longitude
+        // Local Sidereal Time = GMST + longitude
         let lst = gmst / 15 + this.longitude / 15;
         lst = ((lst % 24) + 24) % 24;
         
@@ -486,8 +530,9 @@ class Starmap {
         this.camera.updateProjectionMatrix();
         this.renderer.setSize(window.innerWidth, window.innerHeight);
         
-        // Update shader uniforms
-        this.stars.material.uniforms.pixelRatio.value = window.devicePixelRatio;
+        if (this.stars) {
+            this.stars.material.uniforms.pixelRatio.value = window.devicePixelRatio;
+        }
     }
     
     animate() {
