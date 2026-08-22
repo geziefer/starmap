@@ -421,16 +421,33 @@ class Starmap {
     }
     
     addHorizon(radius) {
-        const geometry = new THREE.RingGeometry(radius * 0.98, radius * 1.02, 128);
-        const material = new THREE.MeshBasicMaterial({
-            color: 0x1a1a2e,
-            side: THREE.DoubleSide,
+        // Visible horizon line - bright and thick
+        const ringGeometry = new THREE.TorusGeometry(radius, 0.5, 8, 128);
+        const ringMaterial = new THREE.MeshBasicMaterial({
+            color: 0x66aacc,
             transparent: true,
-            opacity: 0.3
+            opacity: 0.8,
+            depthWrite: false
         });
-        const horizon = new THREE.Mesh(geometry, material);
-        horizon.rotation.x = Math.PI / 2;
-        this.scene.add(horizon);
+        const horizonRing = new THREE.Mesh(ringGeometry, ringMaterial);
+        horizonRing.rotation.x = Math.PI / 2;
+        horizonRing.renderOrder = 1;
+        this.scene.add(horizonRing);
+        
+        // Below-horizon shading - rendered behind stars
+        const domeGeometry = new THREE.CircleGeometry(radius * 1.1, 64);
+        const domeMaterial = new THREE.MeshBasicMaterial({
+            color: 0x333344,
+            transparent: true,
+            opacity: 0.5,
+            side: THREE.DoubleSide,
+            depthWrite: false
+        });
+        const dome = new THREE.Mesh(domeGeometry, domeMaterial);
+        dome.rotation.x = -Math.PI / 2;
+        dome.position.y = -0.5;
+        dome.renderOrder = -1;
+        this.scene.add(dome);
     }
     
     createLabels() {
@@ -734,13 +751,24 @@ class Starmap {
     }
     
     showPlanetTooltip(planet, x, y) {
+        let typeLabel = 'Planet';
+        let extraInfo = `Distance: ${planet.distance.toFixed(2)} AU<br>From Sun: ${planet.distanceFromSun ? planet.distanceFromSun.toFixed(2) : '0'} AU`;
+        
+        if (planet.isSun) {
+            typeLabel = 'Star';
+            extraInfo = 'Distance: 1.00 AU';
+        } else if (planet.isMoon) {
+            typeLabel = 'Moon';
+            const distKm = Math.round(planet.distance * 149597870.7);
+            extraInfo = `Distance: ${distKm.toLocaleString()} km<br>Phase: ${planet.phaseName} (${Math.round(planet.phase * 100)}%)`;
+        }
+        
         this.tooltip.innerHTML = `
             <div class="star-name" style="color: #${planet.color.toString(16).padStart(6, '0')}">${planet.name}</div>
             <div class="star-info">
-                Planet<br>
+                ${typeLabel}<br>
                 RA: ${planet.ra.toFixed(3)}h, Dec: ${planet.dec.toFixed(2)}°<br>
-                Distance: ${planet.distance.toFixed(2)} AU<br>
-                From Sun: ${planet.distanceFromSun.toFixed(2)} AU
+                ${extraInfo}
             </div>
         `;
         this.tooltip.style.left = (x + 15) + 'px';

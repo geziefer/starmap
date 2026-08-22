@@ -248,7 +248,7 @@ function helioToGeoEquatorial(helio, earthHelio) {
 }
 
 /**
- * Calculate current positions for all planets
+ * Calculate current positions for all planets, Sun, and Moon
  */
 function calculatePlanetPositions(date = new Date()) {
     const jd = dateToJD(date);
@@ -257,12 +257,25 @@ function calculatePlanetPositions(date = new Date()) {
     // Get Earth's position
     const earthHelio = getHeliocentricCoords(EARTH, T);
     
+    // Start with Sun
+    const sun = calculateSunPosition(T);
+    const results = [{
+        name: 'Sun',
+        color: 0xFFDD44,
+        size: 8.0,
+        ra: sun.ra,
+        dec: sun.dec,
+        distance: 1.0,
+        distanceFromSun: 0,
+        isSun: true
+    }];
+    
     // Calculate each planet's position
-    return PLANETS.map(planet => {
+    PLANETS.forEach(planet => {
         const helio = getHeliocentricCoords(planet, T);
         const geo = helioToGeoEquatorial(helio, earthHelio);
         
-        return {
+        results.push({
             name: planet.name,
             color: planet.color,
             size: planet.size,
@@ -270,8 +283,118 @@ function calculatePlanetPositions(date = new Date()) {
             dec: geo.dec,
             distance: geo.distance,
             distanceFromSun: helio.r
-        };
+        });
     });
+    
+    // Add Moon
+    const moon = calculateMoonPosition(T);
+    results.push({
+        name: 'Moon',
+        color: 0xDDDDCC,
+        size: 6.0,
+        ra: moon.ra,
+        dec: moon.dec,
+        distance: moon.distance,
+        phase: moon.phase,
+        phaseName: moon.phaseName,
+        isMoon: true
+    });
+    
+    return results;
+}
+
+/**
+ * Calculate Sun's apparent position
+ */
+function calculateSunPosition(T) {
+    // Mean longitude
+    const L0 = normalizeAngle(280.46646 + 36000.76983 * T);
+    // Mean anomaly
+    const M = normalizeAngle(357.52911 + 35999.05029 * T);
+    const Mrad = degToRad(M);
+    
+    // Equation of center
+    const C = (1.914602 - 0.004817 * T) * Math.sin(Mrad)
+            + 0.019993 * Math.sin(2 * Mrad);
+    
+    // True longitude
+    const sunLon = L0 + C;
+    
+    // Obliquity
+    const eps = degToRad(23.439291 - 0.0130042 * T);
+    const lonRad = degToRad(sunLon);
+    
+    // RA and Dec
+    const ra = radToDeg(Math.atan2(Math.cos(eps) * Math.sin(lonRad), Math.cos(lonRad))) / 15;
+    const dec = radToDeg(Math.asin(Math.sin(eps) * Math.sin(lonRad)));
+    
+    return { ra: ((ra % 24) + 24) % 24, dec };
+}
+
+/**
+ * Calculate Moon's apparent position and phase
+ */
+function calculateMoonPosition(T) {
+    // Simplified lunar position
+    const Lp = normalizeAngle(218.32 + 481267.883 * T);
+    const D = normalizeAngle(297.85 + 445267.111 * T);
+    const M = normalizeAngle(357.53 + 35999.05 * T);
+    const Mp = normalizeAngle(134.96 + 477198.867 * T);
+    const F = normalizeAngle(93.27 + 483202.017 * T);
+    
+    // Longitude correction
+    let lon = Lp
+        + 6.289 * Math.sin(degToRad(Mp))
+        + 1.274 * Math.sin(degToRad(2*D - Mp))
+        + 0.658 * Math.sin(degToRad(2*D))
+        + 0.214 * Math.sin(degToRad(2*Mp))
+        - 0.186 * Math.sin(degToRad(M))
+        - 0.114 * Math.sin(degToRad(2*F));
+    
+    // Latitude
+    let lat = 5.128 * Math.sin(degToRad(F))
+        + 0.281 * Math.sin(degToRad(Mp + F))
+        + 0.278 * Math.sin(degToRad(Mp - F));
+    
+    // Convert to equatorial
+    const eps = degToRad(23.439291 - 0.0130042 * T);
+    const lonRad = degToRad(lon);
+    const latRad = degToRad(lat);
+    
+    const ra = radToDeg(Math.atan2(
+        Math.sin(lonRad) * Math.cos(eps) - Math.tan(latRad) * Math.sin(eps),
+        Math.cos(lonRad)
+    )) / 15;
+    
+    const dec = radToDeg(Math.asin(
+        Math.sin(latRad) * Math.cos(eps) + Math.cos(latRad) * Math.sin(eps) * Math.sin(lonRad)
+    ));
+    
+    // Distance in AU
+    const distance = 385000 / 149597870.7;
+    
+    // Phase (0=new, 0.5=full)
+    const phase = (1 - Math.cos(degToRad(D))) / 2;
+    
+    // Phase name
+    let phaseName;
+    if (phase < 0.03) phaseName = 'New Moon';
+    else if (phase < 0.22) phaseName = 'Waxing Crescent';
+    else if (phase < 0.28) phaseName = 'First Quarter';
+    else if (phase < 0.47) phaseName = 'Waxing Gibbous';
+    else if (phase < 0.53) phaseName = 'Full Moon';
+    else if (phase < 0.72) phaseName = 'Waning Gibbous';
+    else if (phase < 0.78) phaseName = 'Last Quarter';
+    else if (phase < 0.97) phaseName = 'Waning Crescent';
+    else phaseName = 'New Moon';
+    
+    return {
+        ra: ((ra % 24) + 24) % 24,
+        dec,
+        distance,
+        phase,
+        phaseName
+    };
 }
 
 // Export for use in starmap
