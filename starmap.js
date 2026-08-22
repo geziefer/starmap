@@ -65,6 +65,9 @@ class Starmap {
         
         // Update planet positions every minute
         setInterval(() => this.updatePlanets(), 60000);
+        
+        // Update star rotation for sidereal time every 10 seconds
+        setInterval(() => this.rotateStarsForLocation(), 10000);
     }
     
     init() {
@@ -448,6 +451,123 @@ class Starmap {
         dome.position.y = -0.5;
         dome.renderOrder = -1;
         this.scene.add(dome);
+        
+        // Add coordinate grid
+        this.addCoordinateGrid(radius);
+        
+        // Compass direction markers
+        this.addCompassDirections(radius);
+    }
+    
+    addCoordinateGrid(radius) {
+        const gridMaterial = new THREE.LineBasicMaterial({
+            color: 0x446688,
+            transparent: true,
+            opacity: 0.4
+        });
+        
+        // Altitude circles (every 10°: 10°, 20°, 30°, 40°, 50°, 60°, 70°, 80°)
+        // Also add -10°, -20°, etc. below horizon
+        for (let alt = -80; alt <= 80; alt += 10) {
+            if (alt === 0) continue; // Skip horizon, we already have it
+            
+            const altRad = (alt / 180) * Math.PI;
+            const circleRadius = radius * Math.cos(altRad);
+            const y = radius * Math.sin(altRad);
+            
+            const segments = 64;
+            const points = [];
+            for (let i = 0; i <= segments; i++) {
+                const theta = (i / segments) * Math.PI * 2;
+                points.push(new THREE.Vector3(
+                    circleRadius * Math.sin(theta),
+                    y,
+                    circleRadius * Math.cos(theta)
+                ));
+            }
+            
+            const geometry = new THREE.BufferGeometry().setFromPoints(points);
+            const circle = new THREE.Line(geometry, gridMaterial);
+            this.scene.add(circle);
+        }
+        
+        // Azimuth lines (every 10°: vertical lines from horizon to zenith and nadir)
+        for (let az = 0; az < 360; az += 10) {
+            const azRad = (az / 180) * Math.PI;
+            
+            const points = [];
+            // Draw from -90° (nadir) to +90° (zenith)
+            for (let alt = -90; alt <= 90; alt += 5) {
+                const altRad = (alt / 180) * Math.PI;
+                const r = radius * Math.cos(altRad);
+                const y = radius * Math.sin(altRad);
+                points.push(new THREE.Vector3(
+                    r * Math.sin(azRad),
+                    y,
+                    r * Math.cos(azRad)
+                ));
+            }
+            
+            const geometry = new THREE.BufferGeometry().setFromPoints(points);
+            const line = new THREE.Line(geometry, gridMaterial);
+            this.scene.add(line);
+        }
+        
+        // Mark Zenith (top) and Nadir (bottom)
+        const zenithGeom = new THREE.SphereGeometry(1.5, 16, 16);
+        const zenithMat = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+        const zenith = new THREE.Mesh(zenithGeom, zenithMat);
+        zenith.position.set(0, radius, 0);
+        this.scene.add(zenith);
+        
+        const nadirGeom = new THREE.SphereGeometry(1.5, 16, 16);
+        const nadirMat = new THREE.MeshBasicMaterial({ color: 0xff00ff });
+        const nadir = new THREE.Mesh(nadirGeom, nadirMat);
+        nadir.position.set(0, -radius, 0);
+        this.scene.add(nadir);
+    }
+    
+    addCompassDirections(radius) {
+        const directions = [
+            { label: 'N', angle: 0, color: 0xff4444 },
+            { label: 'NE', angle: 45, color: 0x888888 },
+            { label: 'E', angle: 90, color: 0xffff44 },
+            { label: 'SE', angle: 135, color: 0x888888 },
+            { label: 'S', angle: 180, color: 0x44ff44 },
+            { label: 'SW', angle: 225, color: 0x888888 },
+            { label: 'W', angle: 270, color: 0x44ffff },
+            { label: 'NW', angle: 315, color: 0x888888 }
+        ];
+        
+        this.compassLabels = [];
+        
+        directions.forEach(dir => {
+            const angleRad = (dir.angle / 180) * Math.PI;
+            const x = Math.sin(angleRad) * radius * 0.95;
+            const z = -Math.cos(angleRad) * radius * 0.95;
+            
+            // Vertical line marker
+            const lineGeom = new THREE.BufferGeometry();
+            const lineHeight = dir.label.length === 1 ? 8 : 4;
+            lineGeom.setAttribute('position', new THREE.Float32BufferAttribute([
+                x, 0, z,
+                x, lineHeight, z
+            ], 3));
+            const lineMat = new THREE.LineBasicMaterial({ 
+                color: dir.color, 
+                transparent: true, 
+                opacity: 0.9 
+            });
+            const line = new THREE.Line(lineGeom, lineMat);
+            this.scene.add(line);
+            
+            // Store for CSS label
+            this.compassLabels.push({
+                label: dir.label,
+                color: dir.color,
+                position: { x: x, y: lineHeight + 3, z: z }
+            });
+        });
     }
     
     createLabels() {
@@ -494,6 +614,23 @@ class Starmap {
             element: issLabelEl,
             position: { x: 0, y: 0, z: 0 }
         };
+        
+        // Compass direction labels
+        if (this.compassLabels) {
+            this.compassLabelElements = [];
+            this.compassLabels.forEach(dir => {
+                const label = document.createElement('div');
+                label.className = 'compass-label';
+                label.textContent = dir.label;
+                label.style.color = '#' + dir.color.toString(16).padStart(6, '0');
+                label.style.display = 'none';
+                this.labelContainer.appendChild(label);
+                this.compassLabelElements.push({
+                    element: label,
+                    position: dir.position
+                });
+            });
+        }
         
         console.log(`Created ${this.labels.length} star labels, ${this.planetLabels.length} planet labels, and ISS label`);
     }
@@ -585,6 +722,31 @@ class Starmap {
                     this.issLabel.element.style.top = (y - 20) + 'px';
                 }
             }
+        }
+        
+        // Update compass labels (fixed, don't rotate with stars)
+        if (this.compassLabelElements) {
+            this.compassLabelElements.forEach(({ element, position }) => {
+                const pos = new THREE.Vector3(position.x, position.y, position.z);
+                pos.project(this.camera);
+                
+                if (pos.z > 1) {
+                    element.style.display = 'none';
+                    return;
+                }
+                
+                const x = (pos.x * 0.5 + 0.5) * width;
+                const y = (-pos.y * 0.5 + 0.5) * height;
+                
+                if (x < -50 || x > width + 50 || y < -50 || y > height + 50) {
+                    element.style.display = 'none';
+                    return;
+                }
+                
+                element.style.display = 'block';
+                element.style.left = x + 'px';
+                element.style.top = y + 'px';
+            });
         }
     }
     
@@ -857,11 +1019,19 @@ class Starmap {
         if (!this.stars) return;
         
         const lst = this.calculateLST();
-        const lstRad = (lst / 24) * 2 * Math.PI;
-        const latRad = (this.latitude / 180) * Math.PI;
         
-        this.stars.rotation.x = (Math.PI / 2) - latRad;
-        this.stars.rotation.y = -lstRad;
+        // Latitude tilt: rotate around X so celestial pole is at correct altitude
+        // At 50°N, pole should be 50° above North horizon (tilt by 40°)
+        const latTilt = (90 - this.latitude) * Math.PI / 180;
+        
+        // Sidereal rotation: rotate around Y so RA=LST is on south meridian
+        // Added 180° to correct N/S flip
+        const lstRot = -(lst * 15 + 90 + 180) * Math.PI / 180;
+        
+        this.stars.rotation.order = 'XYZ';
+        this.stars.rotation.x = latTilt;
+        this.stars.rotation.y = lstRot;
+        this.stars.rotation.z = 0;
         
         // Keep planets and ISS in sync
         this.updatePlanetGroupRotation();
@@ -869,7 +1039,7 @@ class Starmap {
     }
     
     calculateLST() {
-        const now = this.observationTime;
+        const now = new Date(); // Always use current time
         
         const year = now.getUTCFullYear();
         const month = now.getUTCMonth() + 1;

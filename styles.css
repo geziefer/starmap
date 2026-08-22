@@ -107,6 +107,17 @@ body {
     text-shadow: 0 0 6px #000, 0 0 12px #000;
 }
 
+/* Compass direction labels */
+.compass-label {
+    position: absolute;
+    font-size: 18px;
+    font-weight: bold;
+    pointer-events: none;
+    text-shadow: 0 0 8px #000, 0 0 16px #000;
+    white-space: nowrap;
+    transform: translate(-50%, -50%);
+}
+
 /* ISS label - special animated style */
 .iss-label {
     font-size: 13px;
