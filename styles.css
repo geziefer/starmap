@@ -107,6 +107,20 @@ body {
     text-shadow: 0 0 6px #000, 0 0 12px #000;
 }
 
+/* ISS label - special animated style */
+.iss-label {
+    font-size: 13px;
+    font-weight: bold;
+    color: #00ff88 !important;
+    text-shadow: 0 0 8px #00ff88, 0 0 16px #00ff88, 0 0 24px #000;
+    animation: iss-pulse 2s ease-in-out infinite;
+}
+
+@keyframes iss-pulse {
+    0%, 100% { opacity: 1; text-shadow: 0 0 8px #00ff88, 0 0 16px #00ff88, 0 0 24px #000; }
+    50% { opacity: 0.8; text-shadow: 0 0 12px #00ff88, 0 0 24px #00ff88, 0 0 32px #000; }
+}
+
 /* Responsive adjustments */
 @media (max-width: 600px) {
     #info-panel {

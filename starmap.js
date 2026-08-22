@@ -3,6 +3,7 @@
  * Renders the night sky as seen from a specific location on Earth
  * Uses the Yale Bright Star Catalog with 9096 real stars
  * Plus all 8 planets with real-time orbital positions
+ * Plus ISS real-time tracking
  */
 
 class Starmap {
@@ -12,6 +13,10 @@ class Starmap {
         this.labels = [];
         this.planetMeshes = [];
         this.planetLabels = [];
+        this.issMesh = null;
+        this.issLabel = null;
+        this.issTrail = null;
+        this.issTrailPositions = [];
         
         // Observer location (default: Central Europe)
         this.latitude = 48.0;
@@ -28,6 +33,7 @@ class Starmap {
         this.touchStartPosition = { x: 0, y: 0 };
         
         this.sphereRadius = 100;
+        this.issAnimationTime = 0;
         
         this.init();
         this.setupControls();
@@ -38,16 +44,21 @@ class Starmap {
         if (catalogLoaded) {
             this.createStars();
             this.createPlanets();
+            this.createISS();
             this.createLabels();
             this.animate();
         } else {
             window.addEventListener('starCatalogLoaded', () => {
                 this.createStars();
                 this.createPlanets();
+                this.createISS();
                 this.createLabels();
                 this.animate();
             });
         }
+        
+        // Listen for ISS position updates
+        window.addEventListener('issPositionUpdated', () => this.updateISS());
         
         // Update time every second
         setInterval(() => this.updateTimeDisplay(), 1000);
@@ -161,15 +172,12 @@ class Starmap {
     }
     
     createPlanets() {
-        // Create a group to hold all planets (so they rotate with stars)
         this.planetGroup = new THREE.Group();
         this.scene.add(this.planetGroup);
         
-        // Create planet sprites
         PLANET_POSITIONS.forEach((planet, index) => {
             const pos = raDecToCartesian(planet.ra, planet.dec, this.sphereRadius);
             
-            // Create planet sprite with custom shader for disc appearance
             const geometry = new THREE.BufferGeometry();
             geometry.setAttribute('position', new THREE.Float32BufferAttribute([pos.x, pos.y, pos.z], 3));
             
@@ -194,10 +202,7 @@ class Starmap {
                         float dist = length(gl_PointCoord - vec2(0.5));
                         if (dist > 0.45) discard;
                         
-                        // Solid disc with slight edge softening
                         float alpha = 1.0 - smoothstep(0.35, 0.45, dist);
-                        
-                        // Slight shading for 3D effect
                         vec2 offset = gl_PointCoord - vec2(0.5);
                         float shade = 1.0 - length(offset + vec2(0.1, 0.1)) * 0.5;
                         
@@ -221,14 +226,179 @@ class Starmap {
             this.planetMeshes.push(points);
         });
         
-        // Apply same rotation as stars
         this.updatePlanetGroupRotation();
-        
         console.log(`Rendered ${PLANET_POSITIONS.length} planets`);
     }
     
+    createISS() {
+        // Create ISS group
+        this.issGroup = new THREE.Group();
+        this.scene.add(this.issGroup);
+        
+        // ISS marker - animated pulsing cross/satellite shape
+        const issGeometry = new THREE.BufferGeometry();
+        issGeometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
+        
+        // Bright green color for ISS
+        const issColor = new THREE.Color(0x00ff88);
+        
+        this.issMaterial = new THREE.ShaderMaterial({
+            uniforms: {
+                color: { value: issColor },
+                size: { value: 8.0 * window.devicePixelRatio },
+                time: { value: 0.0 }
+            },
+            vertexShader: `
+                uniform float size;
+                void main() {
+                    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                    gl_PointSize = size * (300.0 / -mvPosition.z);
+                    gl_Position = projectionMatrix * mvPosition;
+                }
+            `,
+            fragmentShader: `
+                uniform vec3 color;
+                uniform float time;
+                
+                void main() {
+                    vec2 uv = gl_PointCoord - vec2(0.5);
+                    float dist = length(uv);
+                    
+                    // Pulsing effect
+                    float pulse = 0.8 + 0.2 * sin(time * 3.0);
+                    
+                    // Create a cross/satellite shape
+                    float cross = min(abs(uv.x), abs(uv.y));
+                    float shape = smoothstep(0.15, 0.05, cross) + smoothstep(0.5, 0.2, dist);
+                    shape = min(shape, 1.0);
+                    
+                    // Outer glow
+                    float glow = exp(-dist * 3.0) * 0.5;
+                    
+                    if (shape < 0.1 && glow < 0.1) discard;
+                    
+                    vec3 finalColor = color * pulse;
+                    float alpha = max(shape, glow);
+                    
+                    gl_FragColor = vec4(finalColor, alpha);
+                }
+            `,
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending
+        });
+        
+        this.issMesh = new THREE.Points(issGeometry, this.issMaterial);
+        this.issMesh.userData = { type: 'iss' };
+        this.issMesh.visible = false; // Hidden until we get position
+        this.issGroup.add(this.issMesh);
+        
+        // Create trail effect
+        this.createISSTrail();
+        
+        // Apply same rotation as stars
+        this.updateISSGroupRotation();
+    }
+    
+    createISSTrail() {
+        // Trail showing recent ISS path
+        const trailGeometry = new THREE.BufferGeometry();
+        const maxTrailPoints = 30;
+        
+        // Initialize with empty positions
+        const positions = new Float32Array(maxTrailPoints * 3);
+        const colors = new Float32Array(maxTrailPoints * 3);
+        
+        trailGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        trailGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        
+        const trailMaterial = new THREE.LineBasicMaterial({
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.6,
+            blending: THREE.AdditiveBlending
+        });
+        
+        this.issTrail = new THREE.Line(trailGeometry, trailMaterial);
+        this.issTrail.visible = false;
+        this.issGroup.add(this.issTrail);
+        
+        this.maxTrailPoints = maxTrailPoints;
+    }
+    
+    updateISS() {
+        if (!ISS_POSITION || !this.issMesh) return;
+        
+        const pos = raDecToCartesian(ISS_POSITION.ra, ISS_POSITION.dec, this.sphereRadius);
+        
+        // Update ISS position
+        const positions = this.issMesh.geometry.attributes.position;
+        positions.array[0] = pos.x;
+        positions.array[1] = pos.y;
+        positions.array[2] = pos.z;
+        positions.needsUpdate = true;
+        
+        this.issMesh.visible = true;
+        
+        // Add to trail
+        this.issTrailPositions.unshift({ x: pos.x, y: pos.y, z: pos.z });
+        if (this.issTrailPositions.length > this.maxTrailPoints) {
+            this.issTrailPositions.pop();
+        }
+        
+        // Update trail geometry
+        this.updateISSTrail();
+        
+        // Update label position
+        if (this.issLabel) {
+            this.issLabel.position = pos;
+        }
+        
+        // Keep rotation in sync
+        this.updateISSGroupRotation();
+    }
+    
+    updateISSTrail() {
+        if (!this.issTrail || this.issTrailPositions.length < 2) return;
+        
+        const positions = this.issTrail.geometry.attributes.position;
+        const colors = this.issTrail.geometry.attributes.color;
+        
+        for (let i = 0; i < this.maxTrailPoints; i++) {
+            if (i < this.issTrailPositions.length) {
+                const p = this.issTrailPositions[i];
+                positions.array[i * 3] = p.x;
+                positions.array[i * 3 + 1] = p.y;
+                positions.array[i * 3 + 2] = p.z;
+                
+                // Fade color from bright to dim
+                const fade = 1 - (i / this.issTrailPositions.length);
+                colors.array[i * 3] = 0 * fade;
+                colors.array[i * 3 + 1] = 1 * fade;
+                colors.array[i * 3 + 2] = 0.53 * fade;
+            } else {
+                positions.array[i * 3] = 0;
+                positions.array[i * 3 + 1] = 0;
+                positions.array[i * 3 + 2] = 0;
+                colors.array[i * 3] = 0;
+                colors.array[i * 3 + 1] = 0;
+                colors.array[i * 3 + 2] = 0;
+            }
+        }
+        
+        positions.needsUpdate = true;
+        colors.needsUpdate = true;
+        
+        this.issTrail.geometry.setDrawRange(0, this.issTrailPositions.length);
+        this.issTrail.visible = this.issTrailPositions.length >= 2;
+    }
+    
+    updateISSGroupRotation() {
+        if (!this.issGroup || !this.stars) return;
+        this.issGroup.rotation.copy(this.stars.rotation);
+    }
+    
     updatePlanets() {
-        // Update planet positions (they've been recalculated by planets.js)
         updatePlanetPositions();
         
         PLANET_POSITIONS.forEach((planet, index) => {
@@ -242,7 +412,6 @@ class Starmap {
             }
         });
         
-        // Update labels
         this.updatePlanetLabelsData();
     }
     
@@ -281,14 +450,13 @@ class Starmap {
             }
         });
         
-        // Planet labels (all planets get labels)
+        // Planet labels
         PLANET_POSITIONS.forEach((planet, index) => {
             const label = document.createElement('div');
             label.className = 'star-label planet-label';
             label.textContent = planet.name;
             label.style.display = 'none';
             label.style.color = '#' + planet.color.toString(16).padStart(6, '0');
-            label.style.fontWeight = 'bold';
             this.labelContainer.appendChild(label);
             
             const pos = raDecToCartesian(planet.ra, planet.dec, this.sphereRadius);
@@ -299,7 +467,18 @@ class Starmap {
             });
         });
         
-        console.log(`Created ${this.labels.length} star labels and ${this.planetLabels.length} planet labels`);
+        // ISS label
+        const issLabelEl = document.createElement('div');
+        issLabelEl.className = 'star-label iss-label';
+        issLabelEl.innerHTML = '🛰️ ISS';
+        issLabelEl.style.display = 'none';
+        this.labelContainer.appendChild(issLabelEl);
+        this.issLabel = {
+            element: issLabelEl,
+            position: { x: 0, y: 0, z: 0 }
+        };
+        
+        console.log(`Created ${this.labels.length} star labels, ${this.planetLabels.length} planet labels, and ISS label`);
     }
     
     updatePlanetLabelsData() {
@@ -362,8 +541,34 @@ class Starmap {
             
             element.style.display = 'block';
             element.style.left = x + 'px';
-            element.style.top = (y - 15) + 'px'; // Offset above planet
+            element.style.top = (y - 15) + 'px';
         });
+        
+        // Update ISS label
+        if (this.issLabel && ISS_POSITION) {
+            const pos = new THREE.Vector3(
+                this.issLabel.position.x, 
+                this.issLabel.position.y, 
+                this.issLabel.position.z
+            );
+            pos.applyMatrix4(this.issGroup.matrixWorld);
+            pos.project(this.camera);
+            
+            if (pos.z > 1) {
+                this.issLabel.element.style.display = 'none';
+            } else {
+                const x = (pos.x * 0.5 + 0.5) * width;
+                const y = (-pos.y * 0.5 + 0.5) * height;
+                
+                if (x < -50 || x > width + 50 || y < -50 || y > height + 50) {
+                    this.issLabel.element.style.display = 'none';
+                } else {
+                    this.issLabel.element.style.display = 'block';
+                    this.issLabel.element.style.left = x + 'px';
+                    this.issLabel.element.style.top = (y - 20) + 'px';
+                }
+            }
+        }
     }
     
     setupControls() {
@@ -469,21 +674,26 @@ class Starmap {
         
         this.raycaster.setFromCamera(this.mouse, this.camera);
         
-        // Check planets first (they're more interesting)
-        let foundPlanet = false;
+        // Check ISS first
+        if (this.issMesh && this.issMesh.visible) {
+            const issIntersects = this.raycaster.intersectObject(this.issMesh);
+            if (issIntersects.length > 0) {
+                this.showISSTooltip(event.clientX, event.clientY);
+                return;
+            }
+        }
+        
+        // Check planets
         for (const mesh of this.planetMeshes) {
             const intersects = this.raycaster.intersectObject(mesh);
             if (intersects.length > 0) {
                 const planet = PLANET_POSITIONS[mesh.userData.planetIndex];
                 this.showPlanetTooltip(planet, event.clientX, event.clientY);
-                foundPlanet = true;
-                break;
+                return;
             }
         }
         
-        if (foundPlanet) return;
-        
-        // Then check stars
+        // Check stars
         const intersects = this.raycaster.intersectObject(this.stars);
         
         if (intersects.length > 0) {
@@ -531,6 +741,24 @@ class Starmap {
                 RA: ${planet.ra.toFixed(3)}h, Dec: ${planet.dec.toFixed(2)}°<br>
                 Distance: ${planet.distance.toFixed(2)} AU<br>
                 From Sun: ${planet.distanceFromSun.toFixed(2)} AU
+            </div>
+        `;
+        this.tooltip.style.left = (x + 15) + 'px';
+        this.tooltip.style.top = (y + 15) + 'px';
+        this.tooltip.classList.add('visible');
+    }
+    
+    showISSTooltip(x, y) {
+        if (!ISS_POSITION) return;
+        
+        this.tooltip.innerHTML = `
+            <div class="star-name" style="color: #00ff88">🛰️ International Space Station</div>
+            <div class="star-info">
+                Latitude: ${ISS_POSITION.latitude.toFixed(4)}°<br>
+                Longitude: ${ISS_POSITION.longitude.toFixed(4)}°<br>
+                Altitude: ${ISS_POSITION.altitude.toFixed(0)} km<br>
+                Velocity: ${ISS_POSITION.velocity.toFixed(0)} km/h<br>
+                <span style="color: #888; font-size: 0.7em;">Updates every 5 seconds</span>
             </div>
         `;
         this.tooltip.style.left = (x + 15) + 'px';
@@ -607,8 +835,9 @@ class Starmap {
         this.stars.rotation.x = (Math.PI / 2) - latRad;
         this.stars.rotation.y = -lstRad;
         
-        // Keep planets in sync
+        // Keep planets and ISS in sync
         this.updatePlanetGroupRotation();
+        this.updateISSGroupRotation();
     }
     
     calculateLST() {
@@ -658,14 +887,23 @@ class Starmap {
             this.stars.material.uniforms.pixelRatio.value = window.devicePixelRatio;
         }
         
-        // Update planet sizes
         this.planetMeshes.forEach(mesh => {
             mesh.material.uniforms.size.value = mesh.userData.size * window.devicePixelRatio * 2;
         });
+        
+        if (this.issMaterial) {
+            this.issMaterial.uniforms.size.value = 8.0 * window.devicePixelRatio;
+        }
     }
     
     animate() {
         requestAnimationFrame(() => this.animate());
+        
+        // Update ISS animation
+        this.issAnimationTime += 0.016; // ~60fps
+        if (this.issMaterial) {
+            this.issMaterial.uniforms.time.value = this.issAnimationTime;
+        }
         
         this.updateCamera();
         this.updateLabels();
