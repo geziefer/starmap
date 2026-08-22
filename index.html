@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Starmap</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div id="info-panel">
+        <h1>🌟 Starmap</h1>
+        <div id="location-info">
+            <span id="location-text">Detecting location...</span>
+        </div>
+        <div id="time-info">
+            <span id="time-text"></span>
+        </div>
+        <div id="view-info">
+            <span>Azimuth: <span id="azimuth">0°</span></span>
+            <span>Altitude: <span id="altitude">0°</span></span>
+        </div>
+        <div id="instructions">
+            Drag to look around • Scroll to zoom • Double-click to reset
+        </div>
+    </div>
+    <div id="star-tooltip"></div>
+    <div id="canvas-container"></div>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="stars.js"></script>
+    <script src="starmap.js"></script>
+</body>
+</html>
