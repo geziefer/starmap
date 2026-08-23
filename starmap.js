@@ -1096,18 +1096,55 @@ class Starmap {
         
         const lst = this.calculateLST();
         
-        // The horizon needs to be tilted by (90 - latitude)
-        // At 50°N, tilt horizon by 40° so NCP is 50° above North horizon
+        // The horizon plane needs to be positioned so that:
+        // 1. The NCP appears at altitude = latitude above the North point
+        // 2. Objects with RA = LST are on the meridian (south at highest point)
+        
+        // In our celestial coords: NCP is at Y=+radius (up)
+        // raDecToCartesian: RA=0,Dec=0 -> +X; RA=6h,Dec=0 -> -Z; Dec=90 -> +Y
+        
+        // For an observer at latitude φ:
+        // - The horizon is tilted (90-φ) degrees from the equatorial plane
+        // - The tilt axis depends on LST (which RA is on the meridian)
+        
+        // At LST=0: RA=0 is on meridian. North horizon points toward RA=12h (the hidden pole direction)
+        // Actually: North horizon points toward the NCP projection on horizon
+        
+        // Let's think differently:
+        // - Start with horizon flat (equatorial observer)
+        // - Rotate around the axis pointing to RA=LST+6h (East point) by (90-lat) degrees
+        
         const latTilt = (90 - this.latitude) * Math.PI / 180;
         
-        // Rotate horizon around celestial pole for sidereal time
-        // LST tells us which RA is on the meridian
-        const lstRot = lst * 15 * Math.PI / 180;
+        // LST in degrees: this tells us which RA is on the south meridian
+        const lstDeg = lst * 15;
         
-        // Apply rotations: first rotate around Y (celestial pole) for sidereal time,
-        // then tilt around X for latitude
+        // The East point on the horizon corresponds to RA = LST + 6h
+        // We need to tilt around that axis
+        // In celestial coords, RA is measured from +X axis
+        // RA=0 -> +X, RA=6h -> -Z, RA=12h -> -X, RA=18h -> +Z
+        
+        // For the tilt: we rotate so the NCP (at +Y) appears at angle = latitude from zenith
+        // The tilt axis is perpendicular to the meridian, i.e., along E-W direction
+        // E-W direction in celestial coords rotates with LST
+        
+        // Rotation order: first rotate around Y by LST to align meridian, then tilt around X
+        // But we need the OPPOSITE rotation since we're rotating the horizon, not the sky
+        
+        // Actually, let's use a cleaner approach with a rotation matrix
+        // The horizon normal (zenith) in celestial coords is:
+        // Start at NCP (0,1,0), rotate by (90-lat) toward the meridian direction
+        
+        // Meridian points toward RA=LST, Dec=0 on the celestial equator
+        // That direction is: (cos(lstRad), 0, -sin(lstRad)) using our coord system
+        
+        const lstRad = lstDeg * Math.PI / 180;
+        
+        // Set rotation: 
+        // Y rotation: LST aligns the meridian
+        // X rotation: latitude tilt
         this.horizonGroup.rotation.order = 'YXZ';
-        this.horizonGroup.rotation.y = lstRot;
+        this.horizonGroup.rotation.y = lstRad + Math.PI / 2;  // Adjust by 90°
         this.horizonGroup.rotation.x = latTilt;
         this.horizonGroup.rotation.z = 0;
     }
