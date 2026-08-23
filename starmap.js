@@ -461,29 +461,51 @@ class Starmap {
     addCelestialGrid(radius) {
         // Celestial coordinate grid - FIXED with the stars, not rotating
         const gridMaterial = new THREE.LineBasicMaterial({
-            color: 0x446688,
+            color: 0x5588aa,
             transparent: true,
-            opacity: 0.3
+            opacity: 0.5,
+            linewidth: 2  // Note: linewidth may not work on all systems
         });
+        
+        const eqMaterial = new THREE.LineBasicMaterial({
+            color: 0x66aacc,
+            transparent: true,
+            opacity: 0.7,
+            linewidth: 3
+        });
+        
+        // Store grid label positions
+        this.gridLabels = [];
         
         // Declination circles (every 10°: -80° to +80°)
         for (let dec = -80; dec <= 80; dec += 10) {
-            if (dec === 0) {
-                // Celestial equator - make it more visible
-                const eqMaterial = new THREE.LineBasicMaterial({
-                    color: 0x4488aa,
-                    transparent: true,
-                    opacity: 0.5
+            const material = (dec === 0) ? eqMaterial : gridMaterial;
+            this.addDeclinationCircle(radius, dec, material);
+            
+            // Add Dec labels at 4 positions (near RA = 0h, 6h, 12h, 18h)
+            if (dec !== 0) {  // Skip equator, we'll label RA there
+                [0, 6, 12, 18].forEach(ra => {
+                    const pos = this.raDecToPosition(ra, dec, radius);
+                    this.gridLabels.push({
+                        text: `${dec > 0 ? '+' : ''}${dec}°`,
+                        position: pos,
+                        type: 'dec'
+                    });
                 });
-                this.addDeclinationCircle(radius, dec, eqMaterial);
-            } else {
-                this.addDeclinationCircle(radius, dec, gridMaterial);
             }
         }
         
         // Right Ascension lines (every 2 hours = every 30°)
         for (let ra = 0; ra < 24; ra += 2) {
             this.addRALine(radius, ra, gridMaterial);
+            
+            // Add RA labels on the celestial equator (Dec = 0)
+            const pos = this.raDecToPosition(ra, 0, radius);
+            this.gridLabels.push({
+                text: `${ra}h`,
+                position: pos,
+                type: 'ra'
+            });
         }
         
         // Mark North Celestial Pole (NCP) - should be where Polaris is
@@ -504,6 +526,16 @@ class Starmap {
         this.celestialPoles = {
             ncp: { x: 0, y: radius, z: 0 },
             scp: { x: 0, y: -radius, z: 0 }
+        };
+    }
+    
+    raDecToPosition(ra, dec, radius) {
+        const raRad = (ra / 24) * 2 * Math.PI;
+        const decRad = (dec / 180) * Math.PI;
+        return {
+            x: radius * Math.cos(decRad) * Math.cos(raRad),
+            y: radius * Math.sin(decRad),
+            z: -radius * Math.cos(decRad) * Math.sin(raRad)
         };
     }
     
@@ -683,6 +715,24 @@ class Starmap {
             });
         }
         
+        // Grid coordinate labels (RA and Dec)
+        if (this.gridLabels) {
+            this.gridLabelElements = [];
+            this.gridLabels.forEach(gridLabel => {
+                const label = document.createElement('div');
+                label.className = 'grid-label';
+                label.textContent = gridLabel.text;
+                label.style.color = gridLabel.type === 'ra' ? '#66aacc' : '#5588aa';
+                label.style.fontSize = '10px';
+                label.style.display = 'none';
+                this.labelContainer.appendChild(label);
+                this.gridLabelElements.push({
+                    element: label,
+                    position: gridLabel.position
+                });
+            });
+        }
+        
         console.log(`Created ${this.labels.length} star labels, ${this.planetLabels.length} planet labels, and ISS label`);
     }
     
@@ -801,6 +851,31 @@ class Starmap {
         // Update celestial pole labels (fixed in celestial coords)
         if (this.poleLabelElements) {
             this.poleLabelElements.forEach(({ element, position }) => {
+                const pos = new THREE.Vector3(position.x, position.y, position.z);
+                pos.project(this.camera);
+                
+                if (pos.z > 1) {
+                    element.style.display = 'none';
+                    return;
+                }
+                
+                const x = (pos.x * 0.5 + 0.5) * width;
+                const y = (-pos.y * 0.5 + 0.5) * height;
+                
+                if (x < -50 || x > width + 50 || y < -50 || y > height + 50) {
+                    element.style.display = 'none';
+                    return;
+                }
+                
+                element.style.display = 'block';
+                element.style.left = x + 'px';
+                element.style.top = y + 'px';
+            });
+        }
+        
+        // Update grid coordinate labels (RA and Dec)
+        if (this.gridLabelElements) {
+            this.gridLabelElements.forEach(({ element, position }) => {
                 const pos = new THREE.Vector3(position.x, position.y, position.z);
                 pos.project(this.camera);
                 

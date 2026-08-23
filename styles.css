@@ -118,6 +118,17 @@ body {
     transform: translate(-50%, -50%);
 }
 
+/* Grid coordinate labels (RA/Dec) */
+.grid-label {
+    position: absolute;
+    font-size: 10px;
+    pointer-events: none;
+    text-shadow: 0 0 4px #000, 0 0 8px #000;
+    white-space: nowrap;
+    transform: translate(-50%, -50%);
+    opacity: 0.8;
+}
+
 /* ISS label - special animated style */
 .iss-label {
     font-size: 13px;
