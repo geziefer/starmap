@@ -46,6 +46,7 @@ class Starmap {
             this.createPlanets();
             this.createISS();
             this.createLabels();
+            this.setupSearch();
             this.animate();
         } else {
             window.addEventListener('starCatalogLoaded', () => {
@@ -53,6 +54,7 @@ class Starmap {
                 this.createPlanets();
                 this.createISS();
                 this.createLabels();
+                this.setupSearch();
                 this.animate();
             });
         }
@@ -914,6 +916,125 @@ class Starmap {
         canvas.addEventListener('touchend', () => this.onTouchEnd());
         
         canvas.style.cursor = 'grab';
+    }
+    
+    setupSearch() {
+        const searchInput = document.getElementById('search-input');
+        const searchResults = document.getElementById('search-results');
+        
+        // Build searchable objects list
+        this.searchableObjects = [];
+        
+        // Add stars with names
+        STAR_CATALOG.forEach(star => {
+            if (star.name) {
+                this.searchableObjects.push({
+                    name: star.name,
+                    type: 'Star',
+                    ra: star.ra,
+                    dec: star.dec,
+                    constellation: star.con
+                });
+            }
+        });
+        
+        // Add planets
+        PLANET_POSITIONS.forEach(planet => {
+            this.searchableObjects.push({
+                name: planet.name,
+                type: planet.name === 'Sun' ? 'Star' : (planet.name === 'Moon' ? 'Moon' : 'Planet'),
+                ra: planet.ra,
+                dec: planet.dec
+            });
+        });
+        
+        searchInput.addEventListener('input', () => {
+            const query = searchInput.value.trim().toLowerCase();
+            
+            if (query.length < 3) {
+                searchResults.classList.remove('visible');
+                return;
+            }
+            
+            // Find matches
+            const matches = this.searchableObjects.filter(obj => 
+                obj.name.toLowerCase().includes(query)
+            ).slice(0, 10);  // Limit to 10 results
+            
+            if (matches.length === 0) {
+                searchResults.classList.remove('visible');
+                return;
+            }
+            
+            // Display results
+            searchResults.innerHTML = matches.map(obj => `
+                <div class="search-result-item" data-ra="${obj.ra}" data-dec="${obj.dec}">
+                    <span class="object-name">${obj.name}</span>
+                    <span class="object-type">${obj.type}${obj.constellation ? ' • ' + obj.constellation : ''}</span>
+                </div>
+            `).join('');
+            
+            searchResults.classList.add('visible');
+            
+            // Add click handlers
+            searchResults.querySelectorAll('.search-result-item').forEach(item => {
+                item.addEventListener('click', () => {
+                    const ra = parseFloat(item.dataset.ra);
+                    const dec = parseFloat(item.dataset.dec);
+                    this.goToObject(ra, dec);
+                    searchInput.value = '';
+                    searchResults.classList.remove('visible');
+                });
+            });
+        });
+        
+        // Hide results when clicking outside
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('#search-container')) {
+                searchResults.classList.remove('visible');
+            }
+        });
+        
+        // Handle Enter key to select first result
+        searchInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                const firstResult = searchResults.querySelector('.search-result-item');
+                if (firstResult) {
+                    firstResult.click();
+                }
+            }
+        });
+    }
+    
+    goToObject(ra, dec) {
+        // Convert RA/Dec to altitude/azimuth for current location and time
+        const lst = this.calculateLST();
+        
+        // Hour angle = LST - RA
+        const ha = (lst - ra) * 15;  // Convert to degrees
+        const haRad = ha * Math.PI / 180;
+        const decRad = dec * Math.PI / 180;
+        const latRad = this.latitude * Math.PI / 180;
+        
+        // Calculate altitude
+        const sinAlt = Math.sin(latRad) * Math.sin(decRad) + 
+                       Math.cos(latRad) * Math.cos(decRad) * Math.cos(haRad);
+        const altitude = Math.asin(sinAlt) * 180 / Math.PI;
+        
+        // Calculate azimuth
+        const cosAz = (Math.sin(decRad) - Math.sin(latRad) * sinAlt) / 
+                      (Math.cos(latRad) * Math.cos(altitude * Math.PI / 180));
+        let azimuth = Math.acos(Math.max(-1, Math.min(1, cosAz))) * 180 / Math.PI;
+        
+        // Adjust azimuth based on hour angle
+        if (Math.sin(haRad) > 0) {
+            azimuth = 360 - azimuth;
+        }
+        
+        // Set camera to look at the object
+        this.azimuth = azimuth;
+        this.altitude = Math.max(-89, Math.min(89, altitude));
+        this.updateViewInfo();
     }
     
     onMouseDown(event) {
