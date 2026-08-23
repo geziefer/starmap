@@ -26,12 +26,19 @@
         <div id="instructions">
             Drag to look around • Scroll to zoom • Double-click to reset
         </div>
+        <div id="options">
+            <label class="toggle-label">
+                <input type="checkbox" id="constellations-toggle">
+                <span class="toggle-text">Show Constellations</span>
+            </label>
+        </div>
     </div>
     <div id="star-tooltip"></div>
     <div id="canvas-container"></div>
     
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="stars.js"></script>
+    <script src="constellations.js"></script>
     <script src="planets.js"></script>
     <script src="iss.js"></script>
     <script src="starmap.js"></script>

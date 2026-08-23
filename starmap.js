@@ -45,16 +45,20 @@ class Starmap {
             this.createStars();
             this.createPlanets();
             this.createISS();
+            this.createConstellations();
             this.createLabels();
             this.setupSearch();
+            this.setupConstellationToggle();
             this.animate();
         } else {
             window.addEventListener('starCatalogLoaded', () => {
                 this.createStars();
                 this.createPlanets();
                 this.createISS();
+                this.createConstellations();
                 this.createLabels();
                 this.setupSearch();
+                this.setupConstellationToggle();
                 this.animate();
             });
         }
@@ -399,6 +403,105 @@ class Starmap {
     // Stars, planets, and ISS are now fixed in celestial coordinates
     // No rotation sync needed - only the horizon rotates
     
+    createConstellations() {
+        // Build star name to position map
+        this.starNameMap = buildStarNameMap();
+        
+        // Create a group for all constellation lines and labels
+        this.constellationGroup = new THREE.Group();
+        this.constellationGroup.visible = false;  // Default off
+        this.scene.add(this.constellationGroup);
+        
+        // Store constellation label data
+        this.constellationLabels = [];
+        
+        const lineMaterial = new THREE.LineBasicMaterial({
+            color: 0xccaa44,
+            transparent: true,
+            opacity: 0.6
+        });
+        
+        CONSTELLATION_LINES.forEach(constellation => {
+            const starPositions = [];
+            let foundLines = 0;
+            let missingStars = [];
+            
+            constellation.lines.forEach(([star1Name, star2Name]) => {
+                const star1 = this.starNameMap[star1Name];
+                const star2 = this.starNameMap[star2Name];
+                
+                if (!star1) missingStars.push(star1Name);
+                if (!star2) missingStars.push(star2Name);
+                
+                if (star1 && star2) {
+                    foundLines++;
+                    const pos1 = raDecToCartesian(star1.ra, star1.dec, this.sphereRadius * 0.99);
+                    const pos2 = raDecToCartesian(star2.ra, star2.dec, this.sphereRadius * 0.99);
+                    
+                    const geometry = new THREE.BufferGeometry().setFromPoints([
+                        new THREE.Vector3(pos1.x, pos1.y, pos1.z),
+                        new THREE.Vector3(pos2.x, pos2.y, pos2.z)
+                    ]);
+                    
+                    const line = new THREE.Line(geometry, lineMaterial);
+                    this.constellationGroup.add(line);
+                    
+                    starPositions.push(pos1, pos2);
+                }
+            });
+            
+            if (missingStars.length > 0) {
+                console.log(`${constellation.name}: ${foundLines}/${constellation.lines.length} lines, missing: ${[...new Set(missingStars)].join(', ')}`);
+            }
+            
+            // Calculate center position for label
+            if (starPositions.length > 0) {
+                const center = { x: 0, y: 0, z: 0 };
+                starPositions.forEach(pos => {
+                    center.x += pos.x;
+                    center.y += pos.y;
+                    center.z += pos.z;
+                });
+                center.x /= starPositions.length;
+                center.y /= starPositions.length;
+                center.z /= starPositions.length;
+                
+                // Normalize to sphere surface
+                const len = Math.sqrt(center.x * center.x + center.y * center.y + center.z * center.z);
+                center.x = center.x / len * this.sphereRadius;
+                center.y = center.y / len * this.sphereRadius;
+                center.z = center.z / len * this.sphereRadius;
+                
+                this.constellationLabels.push({
+                    name: constellation.name,
+                    abbr: constellation.abbr,
+                    position: center
+                });
+            }
+        });
+        
+        console.log(`Created ${CONSTELLATION_LINES.length} constellations`);
+    }
+    
+    setupConstellationToggle() {
+        const toggle = document.getElementById('constellations-toggle');
+        
+        toggle.addEventListener('change', () => {
+            const visible = toggle.checked;
+            
+            if (this.constellationGroup) {
+                this.constellationGroup.visible = visible;
+            }
+            
+            // Toggle constellation labels
+            if (this.constellationLabelElements) {
+                this.constellationLabelElements.forEach(({ element }) => {
+                    element.style.display = visible ? '' : 'none';
+                });
+            }
+        });
+    }
+
     updatePlanets() {
         updatePlanetPositions();
         
@@ -529,6 +632,44 @@ class Starmap {
             ncp: { x: 0, y: radius, z: 0 },
             scp: { x: 0, y: -radius, z: 0 }
         };
+        
+        // Add ecliptic line (path of the Sun through the year)
+        this.addEcliptic(radius);
+    }
+    
+    addEcliptic(radius) {
+        // The ecliptic is tilted 23.44° from the celestial equator
+        const obliquity = 23.44 * Math.PI / 180;
+        
+        const eclipticMaterial = new THREE.LineBasicMaterial({
+            color: 0xff6644,  // Orange-red for the Sun's path
+            transparent: true,
+            opacity: 0.6
+        });
+        
+        const points = [];
+        const segments = 128;
+        
+        for (let i = 0; i <= segments; i++) {
+            // Ecliptic longitude (0 to 360°)
+            const eclLon = (i / segments) * 2 * Math.PI;
+            
+            // Convert ecliptic to equatorial coordinates
+            // RA and Dec from ecliptic longitude (assuming ecliptic latitude = 0 for the ecliptic line itself)
+            const ra = Math.atan2(Math.sin(eclLon) * Math.cos(obliquity), Math.cos(eclLon));
+            const dec = Math.asin(Math.sin(eclLon) * Math.sin(obliquity));
+            
+            // Convert to 3D position
+            const x = radius * Math.cos(dec) * Math.cos(ra);
+            const y = radius * Math.sin(dec);
+            const z = -radius * Math.cos(dec) * Math.sin(ra);
+            
+            points.push(new THREE.Vector3(x, y, z));
+        }
+        
+        const geometry = new THREE.BufferGeometry().setFromPoints(points);
+        const ecliptic = new THREE.Line(geometry, eclipticMaterial);
+        this.scene.add(ecliptic);
     }
     
     raDecToPosition(ra, dec, radius) {
@@ -735,6 +876,22 @@ class Starmap {
             });
         }
         
+        // Constellation labels (hidden by default)
+        if (this.constellationLabels) {
+            this.constellationLabelElements = [];
+            this.constellationLabels.forEach(constellation => {
+                const label = document.createElement('div');
+                label.className = 'constellation-label';
+                label.textContent = constellation.name;
+                label.style.display = 'none';  // Hidden until toggle is on
+                this.labelContainer.appendChild(label);
+                this.constellationLabelElements.push({
+                    element: label,
+                    position: constellation.position
+                });
+            });
+        }
+        
         console.log(`Created ${this.labels.length} star labels, ${this.planetLabels.length} planet labels, and ISS label`);
     }
     
@@ -899,6 +1056,31 @@ class Starmap {
                 element.style.top = y + 'px';
             });
         }
+        
+        // Update constellation labels (only if visible)
+        if (this.constellationLabelElements && this.constellationGroup && this.constellationGroup.visible) {
+            this.constellationLabelElements.forEach(({ element, position }) => {
+                const pos = new THREE.Vector3(position.x, position.y, position.z);
+                pos.project(this.camera);
+                
+                if (pos.z > 1) {
+                    element.style.display = 'none';
+                    return;
+                }
+                
+                const x = (pos.x * 0.5 + 0.5) * width;
+                const y = (-pos.y * 0.5 + 0.5) * height;
+                
+                if (x < -50 || x > width + 50 || y < -50 || y > height + 50) {
+                    element.style.display = 'none';
+                    return;
+                }
+                
+                element.style.display = 'block';
+                element.style.left = x + 'px';
+                element.style.top = y + 'px';
+            });
+        }
     }
     
     setupControls() {
@@ -995,13 +1177,45 @@ class Starmap {
             }
         });
         
-        // Handle Enter key to select first result
+        // Handle keyboard navigation
+        this.selectedSearchIndex = -1;
+        
         searchInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                const firstResult = searchResults.querySelector('.search-result-item');
-                if (firstResult) {
-                    firstResult.click();
+            const items = searchResults.querySelectorAll('.search-result-item');
+            
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                this.selectedSearchIndex = Math.min(this.selectedSearchIndex + 1, items.length - 1);
+                this.updateSearchSelection(items);
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                this.selectedSearchIndex = Math.max(this.selectedSearchIndex - 1, 0);
+                this.updateSearchSelection(items);
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                if (this.selectedSearchIndex >= 0 && items[this.selectedSearchIndex]) {
+                    items[this.selectedSearchIndex].click();
+                } else if (items.length > 0) {
+                    items[0].click();
                 }
+            } else if (e.key === 'Escape') {
+                searchResults.classList.remove('visible');
+                this.selectedSearchIndex = -1;
+            }
+        });
+        
+        // Reset selection when input changes
+        searchInput.addEventListener('input', () => {
+            this.selectedSearchIndex = -1;
+        });
+    }
+    
+    updateSearchSelection(items) {
+        items.forEach((item, index) => {
+            if (index === this.selectedSearchIndex) {
+                item.classList.add('selected');
+            } else {
+                item.classList.remove('selected');
             }
         });
     }
