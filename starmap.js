@@ -67,7 +67,7 @@ class Starmap {
         setInterval(() => this.updatePlanets(), 60000);
         
         // Update star rotation for sidereal time every 10 seconds
-        setInterval(() => this.rotateStarsForLocation(), 10000);
+        setInterval(() => this.rotateHorizonForLocation(), 10000);
     }
     
     init() {
@@ -169,7 +169,8 @@ class Starmap {
         this.scene.add(this.stars);
         
         this.addHorizon(this.sphereRadius);
-        this.rotateStarsForLocation();
+        // Stars stay fixed in celestial coordinates
+        // Horizon rotation is set in addHorizon
         
         console.log(`Rendered ${STAR_CATALOG.length} stars`);
     }
@@ -229,7 +230,7 @@ class Starmap {
             this.planetMeshes.push(points);
         });
         
-        this.updatePlanetGroupRotation();
+        // Planets stay fixed in celestial coordinates - no rotation needed
         console.log(`Rendered ${PLANET_POSITIONS.length} planets`);
     }
     
@@ -299,8 +300,7 @@ class Starmap {
         // Create trail effect
         this.createISSTrail();
         
-        // Apply same rotation as stars
-        this.updateISSGroupRotation();
+        // ISS stays fixed in celestial coordinates - no rotation needed
     }
     
     createISSTrail() {
@@ -356,9 +356,7 @@ class Starmap {
         if (this.issLabel) {
             this.issLabel.position = pos;
         }
-        
-        // Keep rotation in sync
-        this.updateISSGroupRotation();
+        // ISS stays fixed in celestial coordinates
     }
     
     updateISSTrail() {
@@ -396,10 +394,8 @@ class Starmap {
         this.issTrail.visible = this.issTrailPositions.length >= 2;
     }
     
-    updateISSGroupRotation() {
-        if (!this.issGroup || !this.stars) return;
-        this.issGroup.rotation.copy(this.stars.rotation);
-    }
+    // Stars, planets, and ISS are now fixed in celestial coordinates
+    // No rotation sync needed - only the horizon rotates
     
     updatePlanets() {
         updatePlanetPositions();
@@ -418,12 +414,12 @@ class Starmap {
         this.updatePlanetLabelsData();
     }
     
-    updatePlanetGroupRotation() {
-        if (!this.planetGroup || !this.stars) return;
-        this.planetGroup.rotation.copy(this.stars.rotation);
-    }
-    
     addHorizon(radius) {
+        // Create a group for all horizon-related objects
+        // This group will be rotated to match observer's location
+        this.horizonGroup = new THREE.Group();
+        this.scene.add(this.horizonGroup);
+        
         // Visible horizon line - bright and thick
         const ringGeometry = new THREE.TorusGeometry(radius, 0.5, 8, 128);
         const ringMaterial = new THREE.MeshBasicMaterial({
@@ -435,7 +431,7 @@ class Starmap {
         const horizonRing = new THREE.Mesh(ringGeometry, ringMaterial);
         horizonRing.rotation.x = Math.PI / 2;
         horizonRing.renderOrder = 1;
-        this.scene.add(horizonRing);
+        this.horizonGroup.add(horizonRing);
         
         // Below-horizon shading - rendered behind stars
         const domeGeometry = new THREE.CircleGeometry(radius * 1.1, 64);
@@ -450,81 +446,107 @@ class Starmap {
         dome.rotation.x = -Math.PI / 2;
         dome.position.y = -0.5;
         dome.renderOrder = -1;
-        this.scene.add(dome);
+        this.horizonGroup.add(dome);
         
-        // Add coordinate grid
-        this.addCoordinateGrid(radius);
+        // Add celestial coordinate grid (fixed to stars)
+        this.addCelestialGrid(radius);
         
-        // Compass direction markers
+        // Compass direction markers (part of horizon group)
         this.addCompassDirections(radius);
+        
+        // Apply initial horizon rotation for location
+        this.rotateHorizonForLocation();
     }
     
-    addCoordinateGrid(radius) {
+    addCelestialGrid(radius) {
+        // Celestial coordinate grid - FIXED with the stars, not rotating
         const gridMaterial = new THREE.LineBasicMaterial({
             color: 0x446688,
             transparent: true,
-            opacity: 0.4
+            opacity: 0.3
         });
         
-        // Altitude circles (every 10°: 10°, 20°, 30°, 40°, 50°, 60°, 70°, 80°)
-        // Also add -10°, -20°, etc. below horizon
-        for (let alt = -80; alt <= 80; alt += 10) {
-            if (alt === 0) continue; // Skip horizon, we already have it
-            
-            const altRad = (alt / 180) * Math.PI;
-            const circleRadius = radius * Math.cos(altRad);
-            const y = radius * Math.sin(altRad);
-            
-            const segments = 64;
-            const points = [];
-            for (let i = 0; i <= segments; i++) {
-                const theta = (i / segments) * Math.PI * 2;
-                points.push(new THREE.Vector3(
-                    circleRadius * Math.sin(theta),
-                    y,
-                    circleRadius * Math.cos(theta)
-                ));
+        // Declination circles (every 10°: -80° to +80°)
+        for (let dec = -80; dec <= 80; dec += 10) {
+            if (dec === 0) {
+                // Celestial equator - make it more visible
+                const eqMaterial = new THREE.LineBasicMaterial({
+                    color: 0x4488aa,
+                    transparent: true,
+                    opacity: 0.5
+                });
+                this.addDeclinationCircle(radius, dec, eqMaterial);
+            } else {
+                this.addDeclinationCircle(radius, dec, gridMaterial);
             }
-            
-            const geometry = new THREE.BufferGeometry().setFromPoints(points);
-            const circle = new THREE.Line(geometry, gridMaterial);
-            this.scene.add(circle);
         }
         
-        // Azimuth lines (every 10°: vertical lines from horizon to zenith and nadir)
-        for (let az = 0; az < 360; az += 10) {
-            const azRad = (az / 180) * Math.PI;
-            
-            const points = [];
-            // Draw from -90° (nadir) to +90° (zenith)
-            for (let alt = -90; alt <= 90; alt += 5) {
-                const altRad = (alt / 180) * Math.PI;
-                const r = radius * Math.cos(altRad);
-                const y = radius * Math.sin(altRad);
-                points.push(new THREE.Vector3(
-                    r * Math.sin(azRad),
-                    y,
-                    r * Math.cos(azRad)
-                ));
-            }
-            
-            const geometry = new THREE.BufferGeometry().setFromPoints(points);
-            const line = new THREE.Line(geometry, gridMaterial);
-            this.scene.add(line);
+        // Right Ascension lines (every 2 hours = every 30°)
+        for (let ra = 0; ra < 24; ra += 2) {
+            this.addRALine(radius, ra, gridMaterial);
         }
         
-        // Mark Zenith (top) and Nadir (bottom)
-        const zenithGeom = new THREE.SphereGeometry(1.5, 16, 16);
-        const zenithMat = new THREE.MeshBasicMaterial({ color: 0xffff00 });
-        const zenith = new THREE.Mesh(zenithGeom, zenithMat);
-        zenith.position.set(0, radius, 0);
-        this.scene.add(zenith);
+        // Mark North Celestial Pole (NCP) - should be where Polaris is
+        const ncpGeom = new THREE.SphereGeometry(2, 16, 16);
+        const ncpMat = new THREE.MeshBasicMaterial({ color: 0xff4444 });
+        const ncp = new THREE.Mesh(ncpGeom, ncpMat);
+        ncp.position.set(0, radius, 0);  // Dec = +90°
+        this.scene.add(ncp);
         
-        const nadirGeom = new THREE.SphereGeometry(1.5, 16, 16);
-        const nadirMat = new THREE.MeshBasicMaterial({ color: 0xff00ff });
-        const nadir = new THREE.Mesh(nadirGeom, nadirMat);
-        nadir.position.set(0, -radius, 0);
-        this.scene.add(nadir);
+        // Mark South Celestial Pole (SCP)
+        const scpGeom = new THREE.SphereGeometry(2, 16, 16);
+        const scpMat = new THREE.MeshBasicMaterial({ color: 0x44ff44 });
+        const scp = new THREE.Mesh(scpGeom, scpMat);
+        scp.position.set(0, -radius, 0);  // Dec = -90°
+        this.scene.add(scp);
+        
+        // Store for labels
+        this.celestialPoles = {
+            ncp: { x: 0, y: radius, z: 0 },
+            scp: { x: 0, y: -radius, z: 0 }
+        };
+    }
+    
+    addDeclinationCircle(radius, dec, material) {
+        const decRad = (dec / 180) * Math.PI;
+        const circleRadius = radius * Math.cos(decRad);
+        const y = radius * Math.sin(decRad);
+        
+        const segments = 64;
+        const points = [];
+        for (let i = 0; i <= segments; i++) {
+            const raRad = (i / segments) * Math.PI * 2;
+            points.push(new THREE.Vector3(
+                circleRadius * Math.cos(raRad),
+                y,
+                -circleRadius * Math.sin(raRad)
+            ));
+        }
+        
+        const geometry = new THREE.BufferGeometry().setFromPoints(points);
+        const circle = new THREE.Line(geometry, material);
+        this.scene.add(circle);  // Fixed with stars, not in horizonGroup
+    }
+    
+    addRALine(radius, ra, material) {
+        // RA line from SCP to NCP
+        const raRad = (ra / 24) * 2 * Math.PI;
+        
+        const points = [];
+        for (let dec = -90; dec <= 90; dec += 5) {
+            const decRad = (dec / 180) * Math.PI;
+            const r = radius * Math.cos(decRad);
+            const y = radius * Math.sin(decRad);
+            points.push(new THREE.Vector3(
+                r * Math.cos(raRad),
+                y,
+                -r * Math.sin(raRad)
+            ));
+        }
+        
+        const geometry = new THREE.BufferGeometry().setFromPoints(points);
+        const line = new THREE.Line(geometry, material);
+        this.scene.add(line);  // Fixed with stars, not in horizonGroup
     }
     
     addCompassDirections(radius) {
@@ -559,13 +581,13 @@ class Starmap {
                 opacity: 0.9 
             });
             const line = new THREE.Line(lineGeom, lineMat);
-            this.scene.add(line);
+            this.horizonGroup.add(line);  // Part of horizon group
             
-            // Store for CSS label
+            // Store for CSS label (will be transformed with horizonGroup)
             this.compassLabels.push({
                 label: dir.label,
                 color: dir.color,
-                position: { x: x, y: lineHeight + 3, z: z }
+                localPosition: { x: x, y: lineHeight + 3, z: z }  // Position relative to group
             });
         });
     }
@@ -627,8 +649,37 @@ class Starmap {
                 this.labelContainer.appendChild(label);
                 this.compassLabelElements.push({
                     element: label,
-                    position: dir.position
+                    localPosition: dir.localPosition  // Position relative to horizonGroup
                 });
+            });
+        }
+        
+        // Celestial pole labels (fixed in celestial coords)
+        if (this.celestialPoles) {
+            this.poleLabelElements = [];
+            
+            // NCP label
+            const ncpLabel = document.createElement('div');
+            ncpLabel.className = 'star-label';
+            ncpLabel.textContent = 'NCP';
+            ncpLabel.style.color = '#ff4444';
+            ncpLabel.style.display = 'none';
+            this.labelContainer.appendChild(ncpLabel);
+            this.poleLabelElements.push({
+                element: ncpLabel,
+                position: this.celestialPoles.ncp
+            });
+            
+            // SCP label
+            const scpLabel = document.createElement('div');
+            scpLabel.className = 'star-label';
+            scpLabel.textContent = 'SCP';
+            scpLabel.style.color = '#44ff44';
+            scpLabel.style.display = 'none';
+            this.labelContainer.appendChild(scpLabel);
+            this.poleLabelElements.push({
+                element: scpLabel,
+                position: this.celestialPoles.scp
             });
         }
         
@@ -650,10 +701,9 @@ class Starmap {
         const width = window.innerWidth;
         const height = window.innerHeight;
         
-        // Update star labels
+        // Update star labels (fixed in celestial coords - no rotation)
         this.labels.forEach(({ element, star }) => {
             const pos = new THREE.Vector3(star.position.x, star.position.y, star.position.z);
-            pos.applyMatrix4(this.stars.matrixWorld);
             pos.project(this.camera);
             
             if (pos.z > 1) {
@@ -674,10 +724,9 @@ class Starmap {
             element.style.top = y + 'px';
         });
         
-        // Update planet labels
+        // Update planet labels (fixed in celestial coords - no rotation)
         this.planetLabels.forEach(({ element, position }) => {
             const pos = new THREE.Vector3(position.x, position.y, position.z);
-            pos.applyMatrix4(this.planetGroup.matrixWorld);
             pos.project(this.camera);
             
             if (pos.z > 1) {
@@ -698,14 +747,13 @@ class Starmap {
             element.style.top = (y - 15) + 'px';
         });
         
-        // Update ISS label
+        // Update ISS label (fixed in celestial coords)
         if (this.issLabel && ISS_POSITION) {
             const pos = new THREE.Vector3(
                 this.issLabel.position.x, 
                 this.issLabel.position.y, 
                 this.issLabel.position.z
             );
-            pos.applyMatrix4(this.issGroup.matrixWorld);
             pos.project(this.camera);
             
             if (pos.z > 1) {
@@ -724,9 +772,35 @@ class Starmap {
             }
         }
         
-        // Update compass labels (fixed, don't rotate with stars)
-        if (this.compassLabelElements) {
-            this.compassLabelElements.forEach(({ element, position }) => {
+        // Update compass labels (rotate with horizonGroup)
+        if (this.compassLabelElements && this.horizonGroup) {
+            this.compassLabelElements.forEach(({ element, localPosition }) => {
+                const pos = new THREE.Vector3(localPosition.x, localPosition.y, localPosition.z);
+                pos.applyMatrix4(this.horizonGroup.matrixWorld);
+                pos.project(this.camera);
+                
+                if (pos.z > 1) {
+                    element.style.display = 'none';
+                    return;
+                }
+                
+                const x = (pos.x * 0.5 + 0.5) * width;
+                const y = (-pos.y * 0.5 + 0.5) * height;
+                
+                if (x < -50 || x > width + 50 || y < -50 || y > height + 50) {
+                    element.style.display = 'none';
+                    return;
+                }
+                
+                element.style.display = 'block';
+                element.style.left = x + 'px';
+                element.style.top = y + 'px';
+            });
+        }
+        
+        // Update celestial pole labels (fixed in celestial coords)
+        if (this.poleLabelElements) {
+            this.poleLabelElements.forEach(({ element, position }) => {
                 const pos = new THREE.Vector3(position.x, position.y, position.z);
                 pos.project(this.camera);
                 
@@ -978,7 +1052,7 @@ class Starmap {
                     this.latitude = position.coords.latitude;
                     this.longitude = position.coords.longitude;
                     this.updateLocationDisplay();
-                    if (this.stars) this.rotateStarsForLocation();
+                    if (this.horizonGroup) this.rotateHorizonForLocation();
                 },
                 () => {
                     this.detectLocationByIP();
@@ -997,11 +1071,11 @@ class Starmap {
                 this.longitude = data.longitude || 11.0;
                 this.city = data.city;
                 this.updateLocationDisplay();
-                if (this.stars) this.rotateStarsForLocation();
+                if (this.horizonGroup) this.rotateHorizonForLocation();
             })
             .catch(() => {
                 this.updateLocationDisplay();
-                if (this.stars) this.rotateStarsForLocation();
+                if (this.horizonGroup) this.rotateHorizonForLocation();
             });
     }
     
@@ -1015,27 +1089,27 @@ class Starmap {
             `${cityText}${Math.abs(lat)}°${latDir}, ${Math.abs(lon)}°${lonDir}`;
     }
     
-    rotateStarsForLocation() {
-        if (!this.stars) return;
+    rotateHorizonForLocation() {
+        // In celestial coordinate mode, stars are FIXED
+        // The horizon rotates to show observer's view
+        if (!this.horizonGroup) return;
         
         const lst = this.calculateLST();
         
-        // Latitude tilt: rotate around X so celestial pole is at correct altitude
-        // At 50°N, pole should be 50° above North horizon (tilt by 40°)
+        // The horizon needs to be tilted by (90 - latitude)
+        // At 50°N, tilt horizon by 40° so NCP is 50° above North horizon
         const latTilt = (90 - this.latitude) * Math.PI / 180;
         
-        // Sidereal rotation: rotate around Y so RA=LST is on south meridian
-        // Added 180° to correct N/S flip
-        const lstRot = -(lst * 15 + 90 + 180) * Math.PI / 180;
+        // Rotate horizon around celestial pole for sidereal time
+        // LST tells us which RA is on the meridian
+        const lstRot = lst * 15 * Math.PI / 180;
         
-        this.stars.rotation.order = 'XYZ';
-        this.stars.rotation.x = latTilt;
-        this.stars.rotation.y = lstRot;
-        this.stars.rotation.z = 0;
-        
-        // Keep planets and ISS in sync
-        this.updatePlanetGroupRotation();
-        this.updateISSGroupRotation();
+        // Apply rotations: first rotate around Y (celestial pole) for sidereal time,
+        // then tilt around X for latitude
+        this.horizonGroup.rotation.order = 'YXZ';
+        this.horizonGroup.rotation.y = lstRot;
+        this.horizonGroup.rotation.x = latTilt;
+        this.horizonGroup.rotation.z = 0;
     }
     
     calculateLST() {
@@ -1066,14 +1140,38 @@ class Starmap {
     }
     
     updateCamera() {
+        // Camera looks in horizon coordinates (azimuth/altitude)
+        // But the scene is in celestial coordinates, so we need to transform
+        
+        // First, calculate look direction in local horizon coords
+        // (where horizon is flat, zenith is up)
         const azRad = (this.azimuth / 180) * Math.PI;
         const altRad = (this.altitude / 180) * Math.PI;
         
-        const x = Math.cos(altRad) * Math.sin(azRad);
-        const y = Math.sin(altRad);
-        const z = -Math.cos(altRad) * Math.cos(azRad);
+        // Direction in horizon frame: N=-Z, E=+X, Up=+Y
+        let lookX = Math.cos(altRad) * Math.sin(azRad);
+        let lookY = Math.sin(altRad);
+        let lookZ = -Math.cos(altRad) * Math.cos(azRad);
         
-        this.camera.lookAt(x, y, z);
+        // Up vector in horizon frame is always (0, 1, 0)
+        let upX = 0, upY = 1, upZ = 0;
+        
+        // Now transform both vectors through the horizon group's rotation
+        // to get them in celestial coordinates
+        if (this.horizonGroup) {
+            const lookVec = new THREE.Vector3(lookX, lookY, lookZ);
+            const upVec = new THREE.Vector3(upX, upY, upZ);
+            
+            // Apply the same rotation as the horizon group
+            lookVec.applyEuler(this.horizonGroup.rotation);
+            upVec.applyEuler(this.horizonGroup.rotation);
+            
+            this.camera.up.copy(upVec);
+            this.camera.lookAt(lookVec);
+        } else {
+            // Fallback before horizon is created
+            this.camera.lookAt(lookX, lookY, lookZ);
+        }
     }
     
     onWindowResize() {
